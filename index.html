@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tagesplaner</title>
-<style>@font-face{font-family:"Bricolage Grotesque";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}@font-face{font-family:"Schibsted Grotesk";src:url(schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tagesplaner"><meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#13161B" media="(prefers-color-scheme: dark)"><script>window.WEB_VERSION="1.18"</script>
+<style>@font-face{font-family:"Bricolage Grotesque";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}@font-face{font-family:"Schibsted Grotesk";src:url(schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tagesplaner"><meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#13161B" media="(prefers-color-scheme: dark)"><script>window.WEB_VERSION="1.19"</script>
 <style>
 /* Layout: eine Spalte wie die To-do-Seite. Oben Tag und Woche, darunter Überblick, Aufgaben ohne Uhrzeit und die Zeitleiste.
    Einträge liegen als leicht durchsichtige Blöcke in der Farbe ihrer Kategorie auf der Zeitleiste. Rechts klappt die To-do-Liste heraus. */
@@ -819,6 +819,14 @@ function materializeInto(d, k) {
   }
   return added;
 }
+// Einträge von Serien entfernen, die mit „Alle“ gelöscht wurden (Liste gone im Dokument der Serien)
+function dropGone(d) {
+  const gone = series?.data.gone;
+  if (!gone?.length || !d.entries?.length) return false;
+  const n = d.entries.length;
+  d.entries = d.entries.filter(x => !gone.includes(x.seriesId));
+  return d.entries.length !== n;
+}
 // Eintrag aus einem Tag nehmen; bei der Kopie einer Serie merken, damit sie nicht wiederkommt
 function dropEntry(d, e) {
   d.entries = (d.entries || []).filter(x => x !== e && x.id !== e.id);
@@ -912,7 +920,8 @@ function evInner(e, now, simple) {
 const evClass = e => `ev${catOf(e) ? "" : " neutral"}${e.done ? " done" : ""}${e.kind === "termin" ? " termin" : ""}`;
 
 function renderDay() {
-  if (day.ready && series?.ready && materializeInto(day.data, cur)) day.save();   // Wiederholungen für diesen Tag anlegen
+  // Vor dem Zeichnen: Reste gelöschter Serien entfernen, dann Wiederholungen für diesen Tag anlegen
+  if (day.ready && series?.ready && (dropGone(day.data) | materializeInto(day.data, cur))) day.save();
   const now = Date.now(), isToday = cur === todayKey();
   const d = fromKey(cur);
   $("#day-title").textContent = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long" }).format(d);
@@ -921,9 +930,9 @@ function renderDay() {
   renderWeek();
   if (!$("#cal-pop").hidden) renderCal();
 
-  const ready = day.ready;
+  const ready = day.ready && !!series?.ready;   // erst zeichnen, wenn auch die Serien da sind, sonst blitzen gelöschte kurz auf
   for (const id of ["#quick-text", "#quick-btn"]) $(id).disabled = !ready;
-  const list = entries();
+  const list = ready ? entries() : [];
 
   // Ohne Uhrzeit
   const ut = list.filter(e => e.start == null);
@@ -984,7 +993,7 @@ let marks = null;   // Map Tag -> gespeicherter Stand, nur im Artifact
 function dayList(k) {
   if (!marks) return [];
   const d = clone(k === cur && day?.ready ? day.data : marks.get(k) || { entries: [] });
-  if (series?.ready) materializeInto(d, k);   // Wiederholungen zeigen, auch wenn der Tag noch nie offen war
+  if (series?.ready) { dropGone(d); materializeInto(d, k); }   // Wiederholungen zeigen, auch wenn der Tag noch nie offen war
   return (d.entries || []).slice().sort((a, b) => (a.start ?? 1e4) - (b.start ?? 1e4));
 }
 function paint(k) {
@@ -1028,7 +1037,7 @@ function isoWeek(d) {
 }
 
 function renderOverview() {
-  const list = entries(), isToday = cur === todayKey();
+  const list = day.ready && series?.ready ? entries() : [], isToday = cur === todayKey();
   const done = list.filter(e => e.done).length;
   let first;
   if (!day.ready) first = `<div class="ov"><span class="ov-label">Als Nächstes</span><span class="ov-main">Lädt …</span></div>`;
@@ -1381,11 +1390,14 @@ function seriesDays(s) {
 // „Alle löschen“: Serie entfernen und jeden ihrer Einträge an jedem Tag, auch geänderte und vergangene
 async function deleteSeries(s, e) {
   const at = series.data.list.indexOf(s);
-  if (at >= 0) { series.data.list.splice(at, 1); series.save(); }
+  if (at >= 0) series.data.list.splice(at, 1);
+  (series.data.gone ||= []).push(s.id);   // Merkliste: jeder Tag wirft Reste dieser Serie vor dem Zeichnen raus
+  series.save();
   const removed = [];
   let undone = false;
   toast(`„${e.title}“ und alle Wiederholungen gelöscht`, async () => {
     undone = true;
+    series.data.gone = (series.data.gone || []).filter(x => x !== s.id); series.save();
     for (const [k, x] of removed) await withDay(k, d => { d.entries ||= []; if (!d.entries.some(y => y.id === x.id)) d.entries.push(x); }).catch(() => {});
     if (!s.orphan) { series.data.list.push(s); series.save(); aheadLocal(); }
     renderDay();
@@ -2162,7 +2174,7 @@ boot();
     hint.className = "nt-hint";
     hint.innerHTML = `<span class="ov-label">Benachrichtigungen</span>`
       + (ios ? `<p>Gibt es nur in der Android-App. Auf dem iPhone geht das leider nicht.</p>`
-             : `<p>Gibt es nur in der Android-App.</p><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.18.apk">Android-App herunterladen</a>`);
+             : `<p>Gibt es nur in der Android-App.</p><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.19.apk">Android-App herunterladen</a>`);
     setPop.insertBefore(hint, setPop.querySelector("[data-tour-start]")?.previousElementSibling || null);
   }
 
@@ -2186,7 +2198,7 @@ boot();
     else if (android) how = `<p>Im Chrome-Menü <b>⋮</b> auf <b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b> tippen.</p>`;
     else how = `<p>Öffne diesen Link auf dem Handy, auf dem iPhone in Safari, auf Android in Chrome. Dort zeigt dir dieser Knopf, wie es weitergeht.</p>`;
     pop.innerHTML = `<span class="ov-label">App installieren</span>${how}<p class="note">Danach startest du den Planer über das Icon. Deine Einträge bleiben auf diesem Gerät.</p>`
-      + (ios ? "" : `<hr><span class="ov-label">Android-App als Datei</span><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.18.apk">Tagesplaner.apk herunterladen</a><p class="note">Android fragt beim Öffnen, ob du Apps aus dieser Quelle erlauben willst.</p>`);
+      + (ios ? "" : `<hr><span class="ov-label">Android-App als Datei</span><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.19.apk">Tagesplaner.apk herunterladen</a><p class="note">Android fragt beim Öffnen, ob du Apps aus dieser Quelle erlauben willst.</p>`);
   };
   const open = show => { pop.hidden = !show; btn.setAttribute("aria-expanded", show); if (show) render(); };
 
