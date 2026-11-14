@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tagesplaner</title>
-<style>@font-face{font-family:"Bricolage Grotesque";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}@font-face{font-family:"Schibsted Grotesk";src:url(schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tagesplaner"><meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#13161B" media="(prefers-color-scheme: dark)"><script>window.WEB_VERSION="1.16"</script>
+<style>@font-face{font-family:"Bricolage Grotesque";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}@font-face{font-family:"Schibsted Grotesk";src:url(schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tagesplaner"><meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#13161B" media="(prefers-color-scheme: dark)"><script>window.WEB_VERSION="1.17"</script>
 <style>
 /* Layout: eine Spalte wie die To-do-Seite. Oben Tag und Woche, darunter Überblick, Aufgaben ohne Uhrzeit und die Zeitleiste.
    Einträge liegen als leicht durchsichtige Blöcke in der Farbe ihrer Kategorie auf der Zeitleiste. Rechts klappt die To-do-Liste heraus. */
@@ -284,6 +284,11 @@ h1 { font: 750 clamp(26px, 5.4vw, 38px)/1.05 var(--display); letter-spacing: -0.
 .link-btn:hover { color: var(--ink); }
 .panel-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--hair); }
 .danger-btn { color: var(--danger); font-weight: 600; font-size: 14px; padding: 8px 4px; }
+.panel-foot.ask { flex-wrap: wrap; }
+.ask-q { display: grid; gap: 1px; font-size: 14px; }
+.ask-q span { font-size: 12px; color: var(--muted); }
+.ask-btns { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.soft-btn.danger { color: var(--danger); }
 
 .cat-row { display: grid; grid-template-columns: 1fr auto; gap: 8px 6px; padding-bottom: 14px; border-bottom: 1px solid var(--hair); }
 .cat-row:last-of-type { border-bottom: 0; }
@@ -1332,9 +1337,21 @@ $("#side").addEventListener("click", ev => {
   if (tm === "start") { startTimer(e); commitDay(); renderSide(); return; }
   if (tm === "stop") { stopTimer(e); commitDay(); renderSide(); return; }
   if (tm === "reset") { e.timer = null; commitDay(); renderSide(); return; }
-  if (t.closest("[data-del]")) {
+  if (t.closest("[data-del-cancel]")) { renderSide(); return; }
+  const delMode = t.closest("[data-del-one]") ? "one" : t.closest("[data-del-all]") ? "all" : t.closest("[data-del]") ? "" : null;
+  if (delMode !== null) {
+    const s = seriesOf(e);
+    // Wiederholt sich der Eintrag: erst fragen, ob nur dieser oder alle
+    if (!delMode && s && series.ready && e.title.trim()) {
+      t.closest(".panel-foot").outerHTML = `<div class="panel-foot ask" role="group" aria-label="Wiederholung löschen">
+        <div class="ask-q"><b>Wiederholt sich. Was löschen?</b><span>Vergangene Tage bleiben erhalten.</span></div>
+        <div class="ask-btns"><button class="link-btn" data-del-cancel>Abbrechen</button><button class="soft-btn" data-del-one>Nur diesen</button><button class="soft-btn danger" data-del-all>Alle</button></div></div>`;
+      $("[data-del-one]").focus();
+      return;
+    }
+    if (delMode === "all" && s) { side.fresh = false; closeSide(); deleteSeries(s, e); return; }
     const i = entries().indexOf(e), k = cur;
-    const gone = e.seriesMaster && series.ready ? removeSeries(e.seriesId) : null;   // Original löschen = Serie endet
+    const gone = !delMode && e.seriesMaster && series.ready ? removeSeries(e.seriesId) : null;   // leeres Original verwerfen = Serie endet; „Nur diesen“ lässt die Serie weiterlaufen
     dropEntry(day.data, e);
     side.fresh = false;
     closeSide();
@@ -1348,6 +1365,25 @@ $("#side").addEventListener("click", ev => {
     });
   }
 });
+// „Alle löschen“: Serie entfernen und jeden Eintrag der Serie ab heute (auch geänderte und den offenen Tag). Vergangene Tage bleiben als Verlauf.
+function deleteSeries(s, e) {
+  const at = series.data.list.indexOf(s);
+  if (at >= 0) { series.data.list.splice(at, 1); series.save(); }
+  const removed = [], today = todayKey();
+  for (const k of new Set([cur, ...(marks ? marks.keys() : localDays())])) {
+    if (k < today && k !== cur) continue;
+    withDay(k, d => {
+      const all = d.entries || [], keep = all.filter(x => x.seriesId !== s.id);
+      if (keep.length === all.length) return false;
+      for (const x of all) if (x.seriesId === s.id) removed.push([k, x]);
+      d.entries = keep;
+    }).catch(() => {});
+  }
+  toast(`„${e.title}“ und alle Wiederholungen gelöscht`, async () => {
+    for (const [k, x] of removed) await withDay(k, d => { d.entries ||= []; if (!d.entries.some(y => y.id === x.id)) d.entries.push(x); }).catch(() => {});
+    series.data.list.push(s); series.save(); aheadLocal(); renderDay();
+  });
+}
 // „Serie ab hier beenden“ an einer Kopie: diese und alle späteren fallen weg, frühere bleiben
 function endSeriesHere(e) {
   const s = seriesOf(e);
@@ -2110,7 +2146,7 @@ boot();
     hint.className = "nt-hint";
     hint.innerHTML = `<span class="ov-label">Benachrichtigungen</span>`
       + (ios ? `<p>Gibt es nur in der Android-App. Auf dem iPhone geht das leider nicht.</p>`
-             : `<p>Gibt es nur in der Android-App.</p><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.16.apk">Android-App herunterladen</a>`);
+             : `<p>Gibt es nur in der Android-App.</p><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.17.apk">Android-App herunterladen</a>`);
     setPop.insertBefore(hint, setPop.querySelector("[data-tour-start]")?.previousElementSibling || null);
   }
 
@@ -2134,7 +2170,7 @@ boot();
     else if (android) how = `<p>Im Chrome-Menü <b>⋮</b> auf <b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b> tippen.</p>`;
     else how = `<p>Öffne diesen Link auf dem Handy, auf dem iPhone in Safari, auf Android in Chrome. Dort zeigt dir dieser Knopf, wie es weitergeht.</p>`;
     pop.innerHTML = `<span class="ov-label">App installieren</span>${how}<p class="note">Danach startest du den Planer über das Icon. Deine Einträge bleiben auf diesem Gerät.</p>`
-      + (ios ? "" : `<hr><span class="ov-label">Android-App als Datei</span><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.16.apk">Tagesplaner.apk herunterladen</a><p class="note">Android fragt beim Öffnen, ob du Apps aus dieser Quelle erlauben willst.</p>`);
+      + (ios ? "" : `<hr><span class="ov-label">Android-App als Datei</span><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.17.apk">Tagesplaner.apk herunterladen</a><p class="note">Android fragt beim Öffnen, ob du Apps aus dieser Quelle erlauben willst.</p>`);
   };
   const open = show => { pop.hidden = !show; btn.setAttribute("aria-expanded", show); if (show) render(); };
 
