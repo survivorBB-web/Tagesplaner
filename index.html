@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tagesplaner</title>
-<style>@font-face{font-family:"Bricolage Grotesque";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}@font-face{font-family:"Schibsted Grotesk";src:url(schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tagesplaner"><meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#13161B" media="(prefers-color-scheme: dark)"><script>window.WEB_VERSION="1.19"</script>
+<style>@font-face{font-family:"Bricolage Grotesque";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}@font-face{font-family:"Schibsted Grotesk";src:url(schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tagesplaner"><meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#13161B" media="(prefers-color-scheme: dark)"><script>window.WEB_VERSION="1.20"</script>
 <style>
 /* Layout: eine Spalte wie die To-do-Seite. Oben Tag und Woche, darunter Überblick, Aufgaben ohne Uhrzeit und die Zeitleiste.
    Einträge liegen als leicht durchsichtige Blöcke in der Farbe ihrer Kategorie auf der Zeitleiste. Rechts klappt die To-do-Liste heraus. */
@@ -80,6 +80,8 @@ h1 { font: 750 clamp(26px, 5.4vw, 38px)/1.05 var(--display); letter-spacing: -0.
 .pop { position: absolute; top: 44px; left: 0; z-index: 25; display: grid; gap: 8px; padding: 12px; min-width: 240px; background: var(--surface); border: 1px solid var(--hair); border-radius: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .14); }
 .pop[hidden] { display: none; }
 .pop .seg button { white-space: nowrap; }
+.seg.wd { justify-self: stretch; grid-auto-columns: 1fr; }
+.seg.wd button { padding: 6px 0; }
 .icon-btn { width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); border: 1px solid var(--hair); background: var(--surface); }
 .icon-btn:hover { color: var(--ink); background: var(--hover); }
 .soft-btn { height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--hair); background: var(--surface); font-weight: 600; font-size: 14px; }
@@ -666,7 +668,7 @@ function parseQuick(text) {
   return { title: t, start: null };
 }
 // Wiederholung: Liegt ein Termin der Serie s auf Tag k? Der Starttag selbst zählt nicht (dort steht das Original).
-// until gilt einschließlich. Monatlich: Monate ohne diesen Tag (z. B. den 31.) fallen aus.
+// until gilt einschließlich. Wochentage: nur an den gewählten Tagen. Monatlich: Monate ohne diesen Tag (z. B. den 31.) fallen aus.
 function occurs(s, k) {
   if (!s?.rule || k <= s.from || (s.until && k > s.until)) return false;
   const a = fromKey(s.from), b = fromKey(k), d = Math.round((b - a) / 864e5);
@@ -675,6 +677,7 @@ function occurs(s, k) {
     case "woche": return d % 7 === 0;
     case "tage": return d % Math.min(365, Math.max(1, Math.round(s.rule.n) || 1)) === 0;
     case "monat": return b.getDate() === a.getDate();
+    case "wtage": return (s.rule.d || []).includes((b.getDay() + 6) % 7);   // d: 0 = Montag … 6 = Sonntag
   }
   return false;
 }
@@ -768,7 +771,7 @@ let cur = todayKey();
 let afTree = null;     // Aufgaben-Fach (an die Einträge des Tages gekoppelt)
 let day = null;       // Dokument des angezeigten Tags: { entries: [...] }
 let cats = null;       // Dokument der Kategorien: { list: [{ id, name, hue }] }
-let series = null;     // Dokument der Wiederholungen: { list: [{ id, from, until, rule: { t, n }, tpl }] }
+let series = null;     // Dokument der Wiederholungen: { list: [{ id, from, until, rule: { t, n, d }, tpl }] }
 let side = null;       // { mode: "edit", id, fresh } oder { mode: "cats" }
 let drag = null;
 const entries = () => day?.data.entries || [];
@@ -803,7 +806,9 @@ function commitDay() { entries().forEach(syncDone); syncSeries(); day.save(); re
    Gelöschte Kopien merkt sich der Tag in skip, damit sie nicht wiederkommen. */
 const seriesOf = e => e?.seriesId ? (series?.data.list || []).find(s => s.id === e.seriesId) || null : null;
 const tplOf = e => ({ title: e.title, note: e.note || "", kind: e.kind, start: e.start, dur: e.dur, cat: e.cat, notify: e.notify ? clone(e.notify) : null, steps: (e.steps || []).map(s => ({ id: s.id, text: s.text })) });
-const ruleText = r => r.t === "tage" ? `alle ${r.n} Tage` : { tag: "täglich", woche: "wöchentlich", monat: "monatlich" }[r.t] || "";
+const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const ruleText = r => r.t === "tage" ? `alle ${r.n} Tage` : r.t === "wtage" ? (r.d || []).map(i => WD[i]).join(", ") || "an keinem Tag" : { tag: "täglich", woche: "wöchentlich", monat: "monatlich" }[r.t] || "";
+const wdOf = k => (fromKey(k).getDay() + 6) % 7;
 const fmtDay = k => new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", month: "short" }).format(fromKey(k));
 function copyOf(s, k) {
   const t = s.tpl;
@@ -1241,17 +1246,16 @@ function renderSide() {
             : timeInput("notify", n.at)}
         </div>${timerOk ? "" : `<p class="ut-empty">Timer geht nur bei Einträgen mit fester Uhrzeit.</p>`}` : ""}
       </div>`;
-  // Datum: klein im Eintrag umstellbar. Wiederholen: nur bei Terminen; Kopien zeigen ihre Serie
+  // Datum: klein im Eintrag umstellbar. Wiederholen: bei Aufgaben und Terminen; Kopien zeigen ihre Serie
   const sr = seriesOf(e);
   const dateField = `<div class="field"><label for="ed-date">Datum</label><input type="date" class="inp date" id="ed-date" value="${cur}"></div>`;
-  const RULES = [["", "Nie"], ["tag", "Täglich"], ["woche", "Wöchentlich"], ["tage", "Alle paar Tage"], ["monat", "Monatlich"]];
+  const RULES = [["", "Nie"], ["tag", "Täglich"], ["woche", "Wöchentlich"], ["wtage", "An Wochentagen"], ["tage", "Alle paar Tage"], ["monat", "Monatlich"]];
   const repeatField = e.seriesId && !e.seriesMaster
-    ? `<div class="field"><span class="lbl">Wiederholen</span><p class="ut-empty">${sr ? `Teil einer Serie (${ruleText(sr.rule)}). Änderungen hier gelten nur für diesen Tag.` : "Die Serie zu diesem Termin ist beendet."}</p>${sr ? `<button class="link-btn" data-series-end style="justify-self:start">Serie ab hier beenden</button>` : ""}</div>`
-    : e.kind !== "termin" && !sr ? ""
+    ? `<div class="field"><span class="lbl">Wiederholen</span><p class="ut-empty">${sr ? `Teil einer Serie (${ruleText(sr.rule)}). Änderungen hier gelten nur für diesen Tag.` : "Die Serie zu diesem Eintrag ist beendet."}</p>${sr ? `<button class="link-btn" data-series-end style="justify-self:start">Serie ab hier beenden</button>` : ""}</div>`
     : `<div class="field"><label for="ed-repeat">Wiederholen</label><div class="time-row">
         <select class="inp" id="ed-repeat">${RULES.map(([v, l]) => `<option value="${v}" ${(sr?.rule.t || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
         ${sr?.rule.t === "tage" ? `<span class="nt-before">alle <input class="inp num" id="ed-repeat-n" inputmode="numeric" enterkeyhint="done" maxlength="3" value="${sr.rule.n}" aria-label="Abstand in Tagen"> Tage</span>` : ""}
-      </div>${sr?.rule.t === "monat" && fromKey(sr.from).getDate() > 28 ? `<p class="ut-empty">Monate ohne den ${fromKey(sr.from).getDate()}. werden übersprungen.</p>` : ""}</div>`;
+      </div>${sr?.rule.t === "wtage" ? `<div class="seg wd" role="group" aria-label="Wochentage">${WD.map((n, i) => `<button data-wd="${i}" aria-pressed="${(sr.rule.d || []).includes(i)}">${n}</button>`).join("")}</div>` : ""}${sr?.rule.t === "monat" && fromKey(sr.from).getDate() > 28 ? `<p class="ut-empty">Monate ohne den ${fromKey(sr.from).getDate()}. werden übersprungen.</p>` : ""}</div>`;
   el.innerHTML = `<div class="panel-head"><h2>${e.kind === "termin" ? "Termin" : "Aufgabe"}</h2><button class="icon-btn" data-close="side" aria-label="Schließen">${X}</button></div>
     <div class="panel-body">
       <div class="field"><label for="ed-title">Titel</label><input class="inp big" id="ed-title" value="${esc(e.title)}" placeholder="Was steht an?" autocomplete="off"></div>
@@ -1328,6 +1332,12 @@ $("#side").addEventListener("click", ev => {
   if (t.closest("[data-series-end]")) { endSeriesHere(e); return; }
   if (e.seriesId && !e.seriesMaster && t.closest("button:not([data-close])")) e.seriesEdited = true;   // geänderte Kopie folgt der Vorlage nicht mehr
   if (t.closest("[data-cats]")) { openCats(); return; }
+  if (t.closest("[data-wd]")) {   // Wochentag der Serie an- oder abwählen
+    const s = seriesOf(e), i = +t.closest("[data-wd]").dataset.wd;
+    if (!s) return;
+    const d = new Set(s.rule.d || []); d.has(i) ? d.delete(i) : d.add(i);
+    s.rule.d = [...d].sort(); series.save(); clearCopies(s.id); aheadLocal(); renderDay(); renderSide(); return;
+  }
   if (t.closest("[data-kind]")) { e.kind = t.closest("[data-kind]").dataset.kind; commitDay(); renderSide(); return; }
   if (t.closest("[data-setcat]")) { e.cat = t.closest("[data-setcat]").dataset.setcat || null; commitDay(); renderSide(); return; }
   const nm = t.closest("#ed-nmode") ? (e.notify?.mode === "timer" ? "time" : "timer") : t.closest("[data-nmode]")?.dataset.nmode;
@@ -1496,8 +1506,8 @@ $("#side").addEventListener("change", ev => {
     }
     const v = t.value;
     if (!v) { if (s) removeSeries(s.id); delete e.seriesId; delete e.seriesMaster; }
-    else if (s) { s.rule = { t: v, n: s.rule.n || 2 }; series.save(); clearCopies(s.id); }
-    else { const id = uid(); series.data.list.push({ id, from: cur, until: null, rule: { t: v, n: 2 }, tpl: tplOf(e) }); e.seriesId = id; e.seriesMaster = true; series.save(); }
+    else if (s) { s.rule = { t: v, n: s.rule.n || 2, d: s.rule.d || [wdOf(cur)] }; series.save(); clearCopies(s.id); }
+    else { const id = uid(); series.data.list.push({ id, from: cur, until: null, rule: { t: v, n: 2, d: [wdOf(cur)] }, tpl: tplOf(e) }); e.seriesId = id; e.seriesMaster = true; series.save(); }
     aheadLocal(); commitDay(); renderSide();
     return;
   }
@@ -2174,7 +2184,7 @@ boot();
     hint.className = "nt-hint";
     hint.innerHTML = `<span class="ov-label">Benachrichtigungen</span>`
       + (ios ? `<p>Gibt es nur in der Android-App. Auf dem iPhone geht das leider nicht.</p>`
-             : `<p>Gibt es nur in der Android-App.</p><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.19.apk">Android-App herunterladen</a>`);
+             : `<p>Gibt es nur in der Android-App.</p><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.20.apk">Android-App herunterladen</a>`);
     setPop.insertBefore(hint, setPop.querySelector("[data-tour-start]")?.previousElementSibling || null);
   }
 
@@ -2198,7 +2208,7 @@ boot();
     else if (android) how = `<p>Im Chrome-Menü <b>⋮</b> auf <b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b> tippen.</p>`;
     else how = `<p>Öffne diesen Link auf dem Handy, auf dem iPhone in Safari, auf Android in Chrome. Dort zeigt dir dieser Knopf, wie es weitergeht.</p>`;
     pop.innerHTML = `<span class="ov-label">App installieren</span>${how}<p class="note">Danach startest du den Planer über das Icon. Deine Einträge bleiben auf diesem Gerät.</p>`
-      + (ios ? "" : `<hr><span class="ov-label">Android-App als Datei</span><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.19.apk">Tagesplaner.apk herunterladen</a><p class="note">Android fragt beim Öffnen, ob du Apps aus dieser Quelle erlauben willst.</p>`);
+      + (ios ? "" : `<hr><span class="ov-label">Android-App als Datei</span><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.20.apk">Tagesplaner.apk herunterladen</a><p class="note">Android fragt beim Öffnen, ob du Apps aus dieser Quelle erlauben willst.</p>`);
   };
   const open = show => { pop.hidden = !show; btn.setAttribute("aria-expanded", show); if (show) render(); };
 
