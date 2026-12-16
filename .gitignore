@@ -1,0 +1,7 @@
+# Geheimnisse nie hochladen
+.env
+.env.*
+*.jks
+*.keystore
+*.pem
+*.key
