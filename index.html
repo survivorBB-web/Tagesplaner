@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tagesplaner</title>
-<style>@font-face{font-family:"Bricolage Grotesque";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}@font-face{font-family:"Schibsted Grotesk";src:url(schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tagesplaner"><meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#13161B" media="(prefers-color-scheme: dark)"><script>window.WEB_VERSION="1.20"</script>
+<meta name="claude:search" content="Tagesplaner mit Zeitleiste, Wochenansicht und Übersicht. Termine und Aufgaben anlegen, verschieben, wiederholen und abhaken, dazu Kategorien, Schritte und eine Aufgabenliste.">
+<style>@font-face{font-family:"Bricolage Grotesque";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}@font-face{font-family:"Schibsted Grotesk";src:url(schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tagesplaner"><meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#13161B" media="(prefers-color-scheme: dark)"><script>window.WEB_VERSION="1.21"</script>
 <style>
 /* Layout: eine Spalte wie die To-do-Seite. Oben Tag und Woche, darunter Überblick, Aufgaben ohne Uhrzeit und die Zeitleiste.
    Einträge liegen als leicht durchsichtige Blöcke in der Farbe ihrer Kategorie auf der Zeitleiste. Rechts klappt die To-do-Liste heraus. */
@@ -935,6 +936,7 @@ function renderDay() {
   renderWeek();
   if (!$("#cal-pop").hidden) renderCal();
 
+  const H = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hour"));   // vor dem Schreiben lesen, sonst rechnet der Browser doppelt
   const ready = day.ready && !!series?.ready;   // erst zeichnen, wenn auch die Serien da sind, sonst blitzen gelöschte kurz auf
   for (const id of ["#quick-text", "#quick-btn"]) $(id).disabled = !ready;
   const list = ready ? entries() : [];
@@ -948,7 +950,6 @@ function renderDay() {
 
   // Zeitleiste
   const pos = lanes(list);
-  const H = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hour"));
   let html = "";
   for (let h = 1; h < 24; h++) html += `<span class="hl" style="top:${h * H}px">${pad(h)}:00</span>`;
   for (const e of list.filter(e => e.start != null)) {
@@ -1820,6 +1821,9 @@ function nodeHTML(n, depth) {
 
 let rendering = false;   // beim Neuzeichnen meldet der Browser "Fokus verlassen" für das alte Feld, das ist kein Rausklicken
 function render() {
+  const open = items.filter(n => !n.done).length;
+  $(cfg.badge).hidden = !open; $(cfg.badge).textContent = open;
+  if (linked && !afOpen()) return;   // Fach zu: nur die Zahl am Knopf, openAf() zeichnet beim Öffnen
   const tree = q("-tree");
   rendering = true;
   if (!items.length && ready) {
@@ -1832,9 +1836,7 @@ function render() {
   rendering = false;
   q("-tail").hidden = !items.length;
   q("-hint").hidden = !items.length;
-  const open = items.filter(n => !n.done).length;
   q("-count").textContent = items.length ? `${linked ? new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", month: "short" }).format(fromKey(cur)) + " · " : ""}${open} offen · ${items.length - open} erledigt` : "";
-  $(cfg.badge).hidden = !open; $(cfg.badge).textContent = open;
   if (linked) {   // Kategorien für neue Aufgaben
     const sel = q("-new-tag"), v = sel.value;
     sel.innerHTML = `<option value="">Keine Kategorie</option>` + (cats?.data.list || []).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
@@ -2184,7 +2186,7 @@ boot();
     hint.className = "nt-hint";
     hint.innerHTML = `<span class="ov-label">Benachrichtigungen</span>`
       + (ios ? `<p>Gibt es nur in der Android-App. Auf dem iPhone geht das leider nicht.</p>`
-             : `<p>Gibt es nur in der Android-App.</p><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.20.apk">Android-App herunterladen</a>`);
+             : `<p>Gibt es nur in der Android-App.</p><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.21.apk">Android-App herunterladen</a>`);
     setPop.insertBefore(hint, setPop.querySelector("[data-tour-start]")?.previousElementSibling || null);
   }
 
@@ -2208,7 +2210,7 @@ boot();
     else if (android) how = `<p>Im Chrome-Menü <b>⋮</b> auf <b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b> tippen.</p>`;
     else how = `<p>Öffne diesen Link auf dem Handy, auf dem iPhone in Safari, auf Android in Chrome. Dort zeigt dir dieser Knopf, wie es weitergeht.</p>`;
     pop.innerHTML = `<span class="ov-label">App installieren</span>${how}<p class="note">Danach startest du den Planer über das Icon. Deine Einträge bleiben auf diesem Gerät.</p>`
-      + (ios ? "" : `<hr><span class="ov-label">Android-App als Datei</span><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.20.apk">Tagesplaner.apk herunterladen</a><p class="note">Android fragt beim Öffnen, ob du Apps aus dieser Quelle erlauben willst.</p>`);
+      + (ios ? "" : `<hr><span class="ov-label">Android-App als Datei</span><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.21.apk">Tagesplaner.apk herunterladen</a><p class="note">Android fragt beim Öffnen, ob du Apps aus dieser Quelle erlauben willst.</p>`);
   };
   const open = show => { pop.hidden = !show; btn.setAttribute("aria-expanded", show); if (show) render(); };
 
