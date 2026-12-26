@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tagesplaner</title>
 <meta name="claude:search" content="Tagesplaner mit Zeitleiste, Wochenansicht und Übersicht. Termine und Aufgaben anlegen, verschieben, wiederholen und abhaken, dazu Kategorien, Schritte und eine Aufgabenliste.">
-<style>@font-face{font-family:"Bricolage Grotesque";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}@font-face{font-family:"Schibsted Grotesk";src:url(schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tagesplaner"><meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#13161B" media="(prefers-color-scheme: dark)"><script>window.WEB_VERSION="1.21"</script>
+<style>@font-face{font-family:"Bricolage Grotesque";src:url(bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}@font-face{font-family:"Schibsted Grotesk";src:url(schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Tagesplaner"><meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#13161B" media="(prefers-color-scheme: dark)"><script>window.WEB_VERSION="1.21.1"</script>
 <style>
 /* Layout: eine Spalte wie die To-do-Seite. Oben Tag und Woche, darunter Überblick, Aufgaben ohne Uhrzeit und die Zeitleiste.
    Einträge liegen als leicht durchsichtige Blöcke in der Farbe ihrer Kategorie auf der Zeitleiste. Rechts klappt die To-do-Liste heraus. */
@@ -2064,9 +2064,9 @@ return { refresh };
 /* Tutorial: Sprechblasen zeigen nacheinander auf die wichtigsten Stellen.
    Ziel: CSS-Selektor, mit "|" getrennte Ausweichziele (der erste vorhandene zählt). */
 const TOUR = [
-  ["#quick", "Neuer Eintrag", "Hier trägst du etwas ein. Mit Uhrzeit wird es ein Termin, zum Beispiel „14:30 Zahnarzt“. Ohne Uhrzeit wird es eine Aufgabe."],
+  ["#quick", "Neuer Eintrag", "Hier trägst du eine Aufgabe ein. Mit Uhrzeit, zum Beispiel „14:30 Zahnarzt“, steht sie in der Zeitleiste. Tippe sie an, um daraus einen Termin zu machen."],
   ["#untimed [data-ev], #grid [data-ev]|.untimed", "Abhaken und öffnen", "Tippe aufs Kästchen, wenn du fertig bist. Tippe auf den Eintrag, um ihn zu ändern. Dort gibt es auch Schritte und einen Timer."],
-  ["#timeline", "Zeitleiste", "Das ist dein Tag nach Uhrzeit. Tippe auf eine freie Stelle, um dort einen Termin anzulegen."],
+  ["#timeline", "Zeitleiste", "Das ist dein Tag nach Uhrzeit. Tippe auf eine freie Stelle, um dort eine Aufgabe anzulegen."],
   ["#overview", "Überblick", "Hier siehst du, was als Nächstes kommt und wie viel du schon geschafft hast."],
   [".week-row", "Woche", "Tippe auf einen Tag, um ihn anzusehen. Mit den Pfeilen links und rechts gehst du eine Woche vor oder zurück."],
   ["#cal-btn", "Kalender", "Hier siehst du den ganzen Monat und springst zu jedem Tag."],
@@ -2159,6 +2159,33 @@ async function boot() {
   initTodo();
   afTree = initTodo({ p: "af", badge: "#af-open", expKey: "tagesplaner.aufgaben.offen", linked: true });
   if (store.get("tagesplaner.todoOffen", false)) openTodo();
+  pinBoard();
+}
+
+/* Übergabe aus dem Pin Board: Dort eingebettet, bekommt die Seite einen Projektschritt und legt ihn als Aufgabe ohne Uhrzeit
+   in den heutigen Tag. Die Eingabe ist fremder Text: nur kurze Zeichenketten, jede Nummer nur einmal. */
+async function pinBoard() {
+  if (!db) return;
+  const embed = await window.claude?.use?.("embed").catch(() => null);
+  if (!embed?.onInput) return;
+  const seen = new Set();
+  const take = async x => {
+    const { nr, id, text, projekt } = x?.einplanen || {};
+    if (![nr, id, text].every(v => typeof v === "string" && v && v.length <= 400) || seen.has(nr)) return;
+    seen.add(nr);
+    if (cur !== todayKey()) openDay(todayKey());
+    for (let i = 0; i < 100 && (!day.ready || typing()); i++) await new Promise(r => setTimeout(r, 100));
+    if (!day.ready || cur !== todayKey()) { seen.delete(nr); return; }   // ohne geladenen Tag nichts schreiben, sonst überschreibt er den gespeicherten
+    const eid = "pin-" + id;
+    if (!findEntry(eid)) {
+      day.data.entries ||= [];
+      day.data.entries.push(newEntry({ id: eid, title: text, note: typeof projekt === "string" ? "Projekt: " + projekt.slice(0, 200) : "" }));
+      commitDay();
+    }
+    embed.emit?.({ eingeplant: nr });
+  };
+  embed.onInput(take);
+  take(embed.input?.());
 }
 boot();
 </script>
@@ -2186,7 +2213,7 @@ boot();
     hint.className = "nt-hint";
     hint.innerHTML = `<span class="ov-label">Benachrichtigungen</span>`
       + (ios ? `<p>Gibt es nur in der Android-App. Auf dem iPhone geht das leider nicht.</p>`
-             : `<p>Gibt es nur in der Android-App.</p><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.21.apk">Android-App herunterladen</a>`);
+             : `<p>Gibt es nur in der Android-App.</p><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.21.1.apk">Android-App herunterladen</a>`);
     setPop.insertBefore(hint, setPop.querySelector("[data-tour-start]")?.previousElementSibling || null);
   }
 
@@ -2210,7 +2237,7 @@ boot();
     else if (android) how = `<p>Im Chrome-Menü <b>⋮</b> auf <b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b> tippen.</p>`;
     else how = `<p>Öffne diesen Link auf dem Handy, auf dem iPhone in Safari, auf Android in Chrome. Dort zeigt dir dieser Knopf, wie es weitergeht.</p>`;
     pop.innerHTML = `<span class="ov-label">App installieren</span>${how}<p class="note">Danach startest du den Planer über das Icon. Deine Einträge bleiben auf diesem Gerät.</p>`
-      + (ios ? "" : `<hr><span class="ov-label">Android-App als Datei</span><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.21.apk">Tagesplaner.apk herunterladen</a><p class="note">Android fragt beim Öffnen, ob du Apps aus dieser Quelle erlauben willst.</p>`);
+      + (ios ? "" : `<hr><span class="ov-label">Android-App als Datei</span><a class="link-btn" href="https://github.com/survivorBB-web/Tagesplaner/raw/main/Tagesplaner-1.21.1.apk">Tagesplaner.apk herunterladen</a><p class="note">Android fragt beim Öffnen, ob du Apps aus dieser Quelle erlauben willst.</p>`);
   };
   const open = show => { pop.hidden = !show; btn.setAttribute("aria-expanded", show); if (show) render(); };
 
